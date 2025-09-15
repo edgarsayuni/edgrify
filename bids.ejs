@@ -1,0 +1,14 @@
+
+<%- include('../partials/header', { title: 'My Bids' }) %>
+<section class="container">
+  <h1>My Bids</h1>
+  <table class="table">
+    <thead><tr><th>ID</th><th>Services</th><th>Budget</th><th>Status</th><th></th></tr></thead>
+    <tbody>
+      <% bids.forEach(b=>{ %>
+        <tr><td><%= b.id %></td><td><%= b.services %></td><td>$<%= b.budget %></td><td><%= b.status %></td><td><a class="btn ghost" href="/portal/bids/<%= b.id %>">View</a></td></tr>
+      <% }) %>
+    </tbody>
+  </table>
+</section>
+<%- include('../partials/footer') %>

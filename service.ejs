@@ -1,0 +1,33 @@
+<%- include('../partials/header') %>
+
+<section class="hero red">
+  <div class="container">
+    <h1>Website Design & Landing Pages</h1>
+    <p>Mobile-friendly, conversion-optimized websites tailored for small businesses.</p>
+  </div>
+</section>
+<section class="cards">
+  <div class="container">
+    <h2>What We Do</h2>
+    <div class="grid4">
+      <div class="card"><h3>Responsive layouts</h3></div>
+      <div class="card"><h3>Optimized conversions</h3></div>
+      <div class="card"><h3>SEO-friendly setup</h3></div>
+      <div class="card"><h3>Ongoing support</h3></div>
+    </div>
+  </div>
+</section>
+<section class="container">
+  <h2>Start My Project</h2>
+  <form method="post" action="/contact" class="form">
+    <input name="name" placeholder="Name" required/>
+    <input name="email" type="email" placeholder="Email" required/>
+    <input name="business" placeholder="Business Name"/>
+    <input name="website" placeholder="Website (optional)"/>
+    <input type="hidden" name="service" value="Website Design"/>
+    <textarea name="message" placeholder="Project goals"></textarea>
+    <button class="btn solid" type="submit">Start My Project</button>
+  </form>
+</section>
+
+<%- include('../partials/footer') %>

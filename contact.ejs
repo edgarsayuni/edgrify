@@ -1,0 +1,23 @@
+<%- include('../partials/header') %>
+
+<section class="hero red"><div class="container"><h1>Get in Touch</h1><p>Tell us about your business and we’ll send a proposal.</p></div></section>
+<section class="container">
+  <form class="form" method="post" action="/contact">
+    <input name="name" placeholder="Name" required/>
+    <input name="email" type="email" placeholder="Email" required/>
+    <input name="business" placeholder="Business Name"/>
+    <input name="website" placeholder="Website (optional)"/>
+    <select name="service">
+      <option>Website Design</option>
+      <option>Paid Media</option>
+      <option>Social Media</option>
+      <option>Branding & Graphics</option>
+      <option>SEO</option>
+      <option>Email Setup</option>
+    </select>
+    <textarea name="message" placeholder="Message / Project Goals"></textarea>
+    <button class="btn solid" type="submit">Get Proposal</button>
+  </form>
+</section>
+
+<%- include('../partials/footer') %>

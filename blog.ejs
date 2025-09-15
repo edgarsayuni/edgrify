@@ -1,0 +1,17 @@
+<%- include('../partials/header') %>
+
+<section class="hero red"><div class="container"><h1>Blog</h1><p>Insights, tips, and strategies for small businesses.</p></div></section>
+<section class="container blog-list">
+  <div class="grid2">
+    <% posts.forEach(p=>{ %>
+      <article class="post-card">
+        <h3><a href="/blog/<%= p.slug %>"><%= p.title %></a></h3>
+        <small><%= p.category || 'General' %> • <%= p.created_at %></small>
+        <p><%- (p.content || '').replace(/<[^>]+>/g, '').slice(0,140) %>...</p>
+        <a class="btn ghost" href="/blog/<%= p.slug %>">Read More</a>
+      </article>
+    <% }) %>
+  </div>
+</section>
+
+<%- include('../partials/footer') %>

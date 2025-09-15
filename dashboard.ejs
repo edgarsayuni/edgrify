@@ -1,0 +1,24 @@
+
+<%- include('../partials/header', { title: 'Client Portal' }) %>
+<section class="container">
+  <h1>Welcome to your dashboard</h1>
+  <div class="grid2">
+    <div class="card">
+      <h3>Recent Invoices</h3>
+      <ul>
+        <% invoices.forEach(i=>{ %>
+          <li>#<%= i.id %> — $<%= i.amount %> — <%= i.status %></li>
+        <% }) %>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>My Bids</h3>
+      <ul>
+        <% bids.forEach(b=>{ %>
+          <li><a href="/portal/bids/<%= b.id %>"><%= b.id %></a> — <%= b.status %></li>
+        <% }) %>
+      </ul>
+    </div>
+  </div>
+</section>
+<%- include('../partials/footer') %>

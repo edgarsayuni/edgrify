@@ -1,0 +1,29 @@
+<%- include('../partials/header') %>
+
+<section class="hero red">
+  <div class="container">
+    <h1>Build Your Own Package</h1>
+    <p>Select services, set budget, and post your bid.</p>
+  </div>
+</section>
+<section class="container">
+  <form method="post" action="/packages/custom" class="form">
+    <input name="name" placeholder="Your Name" required/>
+    <input name="email" type="email" placeholder="Email (used for portal access)" required/>
+    <fieldset class="checks">
+      <legend>Services</legend>
+      <label><input type="checkbox" name="services" value="Website Design" checked/> Website Design</label>
+      <label><input type="checkbox" name="services" value="SEO"/> SEO</label>
+      <label><input type="checkbox" name="services" value="Paid Media"/> Paid Media</label>
+      <label><input type="checkbox" name="services" value="Social Media"/> Social Media</label>
+      <label><input type="checkbox" name="services" value="Branding & Graphics"/> Branding & Graphics</label>
+      <label><input type="checkbox" name="services" value="Email Setup"/> Email Setup</label>
+    </fieldset>
+    <input name="budget" type="number" placeholder="Budget (USD)" />
+    <input name="deadline" type="date" />
+    <textarea name="notes" placeholder="Notes"></textarea>
+    <button class="btn solid" type="submit">Post Bid</button>
+  </form>
+</section>
+
+<%- include('../partials/footer') %>

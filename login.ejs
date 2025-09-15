@@ -1,0 +1,14 @@
+<%- include('../partials/header') %>
+
+<section class="container auth">
+  <h1>Login</h1>
+  <% if (typeof error!=='undefined') { %><div class="alert"><%= error %></div><% } %>
+  <form method="post" action="/login" class="form">
+    <input name="email" type="email" placeholder="Email" required/>
+    <input name="password" type="password" placeholder="Password" required/>
+    <button class="btn solid" type="submit">Log In</button>
+  </form>
+  <p>Admin demo: admin@edgrify.com / admin123</p>
+</section>
+
+<%- include('../partials/footer') %>

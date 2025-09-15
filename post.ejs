@@ -1,0 +1,11 @@
+<%- include('../partials/header') %>
+
+<section class="hero red"><div class="container"><h1><%= post.title %></h1><p><%= post.category || 'General' %> • <%= post.created_at %></p></div></section>
+<section class="container">
+  <article class="prose">
+    <%- post.content %>
+  </article>
+  <p><a class="btn solid" href="/contact">Get a Quote</a></p>
+</section>
+
+<%- include('../partials/footer') %>

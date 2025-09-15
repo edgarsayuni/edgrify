@@ -1,0 +1,21 @@
+
+<%- include('../partials/header', { title: 'Bid' }) %>
+<section class="container">
+  <h1>Bid <%= bid.id %></h1>
+  <div class="card"><p><strong>Services:</strong> <%= bid.services %></p><p><strong>Budget:</strong> $<%= bid.budget %></p><p><strong>Status:</strong> <%= bid.status %></p><p><strong>Notes:</strong> <%= bid.notes %></p></div>
+  <h3>Proposals</h3>
+  <ul>
+    <% proposals.forEach(p=>{ %>
+      <li>$<%= p.amount %> — <%= p.timeline %> — <%= p.created_at %></li>
+    <% }) %>
+  </ul>
+  <form method="post" action="/portal/bids/<%= bid.id %>/respond" class="form inline">
+    <select name="action">
+      <option value="accept">Accept</option>
+      <option value="negotiate">Negotiate</option>
+      <option value="decline">Decline</option>
+    </select>
+    <button class="btn solid" type="submit">Submit</button>
+  </form>
+</section>
+<%- include('../partials/footer') %>
