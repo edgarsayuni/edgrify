@@ -243,3 +243,4 @@ form.enquiry { background: var(--grey); border-radius: 14px; padding: clamp(24px
   .nav a[aria-current="page"] { box-shadow: inset 4px 0 0 var(--sector); }
 }
 @media (max-width: 640px) { .flux { display: none; } }
+@media (max-width: 1100px) and (min-width: 641px) { .hero .lede { max-width: 46ch; } .hero .flux svg { right: -24%; } .page-hero .flux svg { right: -28%; } }
