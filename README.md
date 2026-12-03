@@ -1,10 +1,11 @@
-# Fluxiovate website — UI preview
+# Fluxiovate website
 
-Design preview prepared by Edgrify for Fluxiovate International. Static HTML/CSS.
+Built by Edgrify. Static pages on Render + Supabase (content, photos, articles, enquiries).
 
-- `build/content.py` — page content (taken from Fluxiovate's own documents)
-- `build/build.py` — generates the pages into `public/`
-- `assets/` — stylesheet, logo, favicon
+- `build/content.py` — default page content (from Fluxiovate's documents)
+- `build/build.py` — generates `public/` (pulls saved content from Supabase when it can reach it)
+- `assets/site.js` — loads live content, sends enquiries, shows articles
+- `admin/` — admin panel at `/admin/` (sign in with an approved email)
+- Supabase project: `fluxiovate-website` (ojpmvxbmafxaqouwfwgh, ca-central-1)
 
-Rebuild: `python3 build/build.py`. Hosted as a Render static site (publish path `public`).
-Pages are set to `noindex` and `robots.txt` disallows crawling while in preview.
+Rebuild: `python3 build/build.py`, commit `public/`, Render redeploys automatically.
