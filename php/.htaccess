@@ -13,11 +13,16 @@ ErrorDocument 404 /404.php
   RewriteRule ^sitemap\.xml$ sitemap.php [L]
   RewriteRule ^robots\.txt$ robots.php [L]
   RewriteRule ^articles/([a-z0-9-]+)/?$ article.php?a=$1 [L,QSA]
+  RewriteRule ^projects/([a-z0-9-]+)/?$ project.php?p=$1 [L,QSA]
   # Clean page addresses: /about -> about.php
   RewriteCond %{REQUEST_FILENAME} !-f
   RewriteCond %{REQUEST_FILENAME} !-d
   RewriteCond %{REQUEST_FILENAME}.php -f
   RewriteRule ^([a-z0-9-]+)/?$ $1.php [L]
+  # Custom page addresses set in SEO settings
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME} !-d
+  RewriteRule ^([a-z0-9-]+)/?$ route.php?s=$1 [L,QSA]
 </IfModule>
 
 # Never serve configuration, source or backup files

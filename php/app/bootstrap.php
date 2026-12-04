@@ -31,6 +31,8 @@ function db(): PDO
             PDO::ATTR_EMULATE_PREPARES => false,
         ]);
         $pdo->exec("SET time_zone = '+00:00'");
+        require_once APP_DIR . '/migrate.php';
+        ensure_schema($pdo);
     }
     return $pdo;
 }
@@ -84,6 +86,8 @@ function saved_content(): array
 /** Current value of an editable field: saved value if any, otherwise the default. */
 function c(string $key)
 {
+    $d = preview_drafts();
+    if ($d !== null && array_key_exists($key, $d)) return $d[$key];
     $s = saved_content();
     return array_key_exists($key, $s) ? $s[$key] : (defaults()[$key] ?? '');
 }
@@ -94,6 +98,7 @@ function setting(string $key, $default = null)
     return array_key_exists('settings.' . $key, $s) ? $s['settings.' . $key] : $default;
 }
 function articles_on(): bool { return setting('articles_enabled', false) === true; }
+function projects_on(): bool { return setting('projects_enabled', false) === true; }
 
 /* ------------------------------------------------------------------ sessions + security */
 function is_https(): bool
@@ -173,3 +178,5 @@ function send_mail(string $to, string $subject, string $body, ?string $replyTo =
     if ($replyTo && filter_var($replyTo, FILTER_VALIDATE_EMAIL)) $headers[] = 'Reply-To: ' . $clean($replyTo);
     return @mail($clean($to), '=?UTF-8?B?' . base64_encode($clean($subject)) . '?=', $body, implode("\r\n", $headers));
 }
+
+require APP_DIR . '/site.php';

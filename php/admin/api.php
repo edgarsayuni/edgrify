@@ -12,12 +12,19 @@ header('X-Content-Type-Options: nosniff');
 
 const ROLES = ['owner', 'manager', 'editor'];
 const CAN = [
+    'dashboard' => ['owner', 'manager', 'editor'],
     'enquiries' => ['owner', 'manager'],
     'content'   => ['owner', 'manager', 'editor'],
     'articles'  => ['owner', 'manager', 'editor'],
+    'projects'  => ['owner', 'manager', 'editor'],
+    'media'     => ['owner', 'manager', 'editor'],
+    'analytics' => ['owner', 'manager'],
     'settings'  => ['owner', 'manager'],
     'users'     => ['owner'],
 ];
+const RESERVED_SLUGS = ['admin', 'app', 'assets', 'uploads', 'index', 'route', 'enquiry', 'sitemap', 'robots', 'install', '404', 'article', 'project',
+    'about', 'services', 'water', 'energy', 'data-centres', 'logistics', 'contact', 'articles', 'projects'];
+const IMPORT_HOSTS = ['images.unsplash.com', 'images.pexels.com', 'cdn.pixabay.com', 'upload.wikimedia.org'];
 
 function out(array $data, int $code = 200): never { http_response_code($code); echo json_encode($data); exit; }
 function fail(string $msg, int $code = 400): never { out(['error' => $msg], $code); }
@@ -61,7 +68,11 @@ function log_in(array $u): void
     $_SESSION = ['uid' => (int)$u['id'], 'born' => time(), 'seen' => time(), 'csrf' => bin2hex(random_bytes(32))];
     q('UPDATE users SET last_login_at = ? WHERE id = ?', [now(), $u['id']]);
 }
-function attempt(?string $email, bool $ok): void { q('INSERT INTO login_attempts (ip, email, success, created_at) VALUES (?,?,?,?)', [client_ip(), $email, $ok ? 1 : 0, now()]); }
+function attempt(?string $email, bool $ok, string $kind = 'login'): void
+{
+    q('INSERT INTO login_attempts (ip, email, success, created_at, user_agent, kind) VALUES (?,?,?,?,?,?)',
+        [client_ip(), $email, $ok ? 1 : 0, now(), mb_substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 255), $kind]);
+}
 function throttled(?string $email): bool
 {
     $since = gmdate('Y-m-d H:i:s', time() - 900);
@@ -97,7 +108,10 @@ function valid_value(string $type, $v): bool
                 foreach ($s['groups'] as $g) if (!is_array($g) || !$str($g['heading'] ?? null, 200) || !valid_value('list', $g['items'] ?? null)) return false;
             }
             return true;
-        case 'image': return is_array($v) && $str($v['url'] ?? null, 500) && $str($v['alt'] ?? '', 300);
+        case 'image': return is_array($v) && $str($v['url'] ?? null, 500) && $str($v['alt'] ?? '', 300) && ($v['url'] === '' || preg_match('#^(https?://|/|stock:[a-z0-9-]+$)#', $v['url']));
+        case 'toggle': return is_bool($v);
+        case 'button': return is_array($v) && $str($v['label'] ?? null, 80) && $str($v['url'] ?? null, 500)
+            && ($v['url'] === '' || preg_match('#^(https?://[^\s<>"]+|mailto:[^\s<>"]+|tel:[0-9+() -]+|\#[A-Za-z0-9_-]*|/[^\s<>"]*|[a-z0-9-]+(\#[A-Za-z0-9_-]+)?)$#i', $v['url']));
         case 'socials':
             $allowed = array_keys(json_decode((string)file_get_contents(APP_DIR . '/social.json'), true) ?: []);
             if (!is_array($v) || count($v) > 20) return false;
@@ -106,6 +120,107 @@ function valid_value(string $type, $v): bool
     }
     return false;
 }
+
+/** Checks a list of {key, value} edits from the Pages / Business / SEO / Navigation screens. */
+function validate_items($items): array
+{
+    $fields = schema_fields();
+    if (!is_array($items) || count($items) > 400) fail('Nothing to save.');
+    $out = [];
+    foreach ($items as $it) {
+        $key = (string)($it['key'] ?? ''); $v = $it['value'] ?? null;
+        if (!isset($fields[$key])) fail("Unknown field: $key");
+        if (!valid_value($fields[$key], $v)) fail("The value for \"$key\" is not valid or too long.");
+        if (preg_match('/^seo\.([a-z-]+)\.slug$/', $key, $m) && $v !== '') {
+            $v = strtolower(trim($v));
+            if (!preg_match('/^[a-z0-9]+(-[a-z0-9]+)*$/', $v) || strlen($v) > 60) fail('Page web addresses can only use lowercase letters, numbers and dashes.');
+            if (in_array($v, RESERVED_SLUGS, true) && $v !== $m[1]) fail("The web address \"$v\" is already used by the website.");
+        }
+        $out[$key] = $v;
+    }
+    // no two pages may share a custom address
+    $slugs = [];
+    foreach (array_keys(PAGE_IDS) as $pid) {
+        $k = "seo.$pid.slug";
+        $sv = array_key_exists($k, $out) ? $out[$k] : (string)c($k);
+        if ($sv !== '' && isset($slugs[$sv])) fail("Two pages can't use the same web address (\"$sv\").");
+        if ($sv !== '') $slugs[$sv] = true;
+    }
+    return $out;
+}
+function upsert_content(array $vals, string $table, string $by): void
+{
+    $stmt = db()->prepare("INSERT INTO $table (`key`, value, updated_at, updated_by) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE value = VALUES(value), updated_at = VALUES(updated_at), updated_by = VALUES(updated_by)");
+    foreach ($vals as $k => $v) $stmt->execute([$k, json_encode($v, JSON_UNESCAPED_UNICODE), now(), $by]);
+}
+function set_setting(string $key, $value, string $by): void { upsert_content(['settings.' . $key => $value], 'content', $by); }
+
+/** Saves an image file into uploads/YYYY/MM and adds it to the media library. */
+function store_image(string $tmp, string $origName, string $by, ?string $source = null, bool $isUpload = true): array
+{
+    $types = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp', 'image/gif' => 'gif'];
+    $mime = (new finfo(FILEINFO_MIME_TYPE))->file($tmp);
+    $dim = @getimagesize($tmp);
+    if (!isset($types[$mime]) || $dim === false) fail('Use a JPG, PNG, WebP or GIF photo.');
+    $sub = gmdate('Y/m');
+    $dir = ROOT_DIR . '/uploads/' . $sub;
+    if (!is_dir($dir) && !mkdir($dir, 0755, true)) fail('The uploads folder is not writable.');
+    $name = bin2hex(random_bytes(10)) . '.' . $types[$mime];
+    $ok = $isUpload ? move_uploaded_file($tmp, "$dir/$name") : rename($tmp, "$dir/$name");
+    if (!$ok) fail('Could not save the photo.');
+    @chmod("$dir/$name", 0644);
+    $rel = "uploads/$sub/$name";
+    $nice = mb_substr(preg_replace('/[^\w .()-]/u', '', $origName) ?: $name, 0, 200);
+    q('INSERT INTO media (url, file, name, alt, width, height, bytes, source, created_at, created_by) VALUES (?,?,?,?,?,?,?,?,?,?)',
+        [u($rel), $rel, $nice, '', $dim[0], $dim[1], filesize("$dir/$name"), $source, now(), $by]);
+    return q('SELECT * FROM media WHERE file = ?', [$rel])->fetch();
+}
+/** Where a photo is used: page fields, drafts, articles and projects. */
+function media_usage(array $m): array
+{
+    $needles = [$m['url']];
+    if (preg_match('#^uploads/stock/([a-z0-9-]+)\.jpg$#', $m['file'], $mm)) $needles[] = 'stock:' . $mm[1];
+    $schema = json_decode((string)file_get_contents(__DIR__ . '/schema.json'), true);
+    $labels = []; foreach ($schema['fields'] as $f) $labels[$f['key']] = $f['page'] . ' → ' . ($f['section'] ? $f['section'] . ' → ' : '') . $f['label'];
+    $used = [];
+    $content = []; foreach (q('SELECT `key`, value FROM content')->fetchAll() as $r) $content[$r['key']] = $r['value'];
+    $defaults = defaults();
+    foreach ($labels as $k => $label) {
+        $val = $content[$k] ?? json_encode($defaults[$k] ?? '', JSON_UNESCAPED_UNICODE);
+        foreach ($needles as $n) if (str_contains($val, str_replace('/', '\\/', $n)) || str_contains($val, $n)) { $used[] = $label; break; }
+    }
+    foreach ($needles as $n) {
+        foreach (q('SELECT title FROM articles WHERE cover_url = ? OR body LIKE ?', [$n, '%' . $n . '%'])->fetchAll() as $a) $used[] = 'Article → ' . $a['title'];
+        foreach (q('SELECT title FROM projects WHERE cover_url = ? OR gallery LIKE ? OR body LIKE ?', [$n, '%' . str_replace('/', '\\/', $n) . '%', '%' . $n . '%'])->fetchAll() as $p) $used[] = 'Project → ' . $p['title'];
+    }
+    return array_values(array_unique($used));
+}
+function ssl_info(): array
+{
+    $cached = setting('ssl_cache');
+    if (is_array($cached) && ($cached['checked'] ?? 0) > time() - 43200) return $cached;
+    $host = (string)parse_url(site_url(), PHP_URL_HOST);
+    $info = ['checked' => time(), 'host' => $host, 'valid' => false, 'expires' => null, 'issuer' => null];
+    if (function_exists('stream_socket_client') && $host !== '' && $host !== 'localhost') {
+        $ctx = stream_context_create(['ssl' => ['capture_peer_cert' => true, 'verify_peer' => true, 'SNI_enabled' => true, 'peer_name' => $host]]);
+        $c = @stream_socket_client("ssl://$host:443", $errno, $err, 6, STREAM_CLIENT_CONNECT, $ctx);
+        if ($c) {
+            $cert = openssl_x509_parse(stream_context_get_params($c)['options']['ssl']['peer_certificate'] ?? '');
+            if ($cert) { $info['valid'] = ($cert['validTo_time_t'] ?? 0) > time(); $info['expires'] = gmdate('Y-m-d', (int)$cert['validTo_time_t']); $info['issuer'] = $cert['issuer']['O'] ?? ($cert['issuer']['CN'] ?? null); }
+            fclose($c);
+        }
+    }
+    try { set_setting('ssl_cache', $info, 'system'); } catch (Throwable $e) {}
+    return $info;
+}
+function day_series(string $sql, array $args, int $days): array
+{
+    $rows = []; foreach (q($sql, $args)->fetchAll() as $r) $rows[$r['d']] = $r;
+    $out = [];
+    for ($i = $days - 1; $i >= 0; $i--) { $d = gmdate('Y-m-d', time() - $i * 86400); $out[] = ['day' => $d, 'views' => (int)($rows[$d]['views'] ?? 0), 'visitors' => (int)($rows[$d]['visitors'] ?? 0)]; }
+    return $out;
+}
+function project_row(array $p): array { $p['gallery'] = json_decode((string)$p['gallery'], true) ?: []; return $p; }
 
 $action = (string)($_GET['action'] ?? '');
 if ($action === 'session') {
@@ -165,7 +280,7 @@ switch ($action) {
     case 'forgot': {  // always answers the same, so it can't be used to find accounts
         $email = strtolower(trim((string)($in['email'] ?? '')));
         if (!throttled($email)) {
-            attempt($email, false);  // counts toward the limit
+            attempt($email, false, 'reset');  // counts toward the limit
             $u = q('SELECT id, name, email FROM users WHERE email = ? AND active = 1 AND password_hash IS NOT NULL', [$email])->fetch();
             if ($u) {
                 $tok = new_token((int)$u['id'], 'reset', 3600);
@@ -214,39 +329,161 @@ switch ($action) {
     }
 
     /* ------------------------------------------------------------ page content */
-    case 'content_get': { need('content'); $rows = []; foreach (q('SELECT `key`, value FROM content')->fetchAll() as $r) $rows[$r['key']] = json_decode($r['value'], true); out(['content' => $rows]); }
-    case 'content_save': {
-        $u = need('content'); $fields = schema_fields();
-        $items = $in['items'] ?? [];
-        if (!is_array($items) || count($items) > 300) fail('Nothing to save.');
-        $stmt = db()->prepare('INSERT INTO content (`key`, value, updated_at, updated_by) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE value = VALUES(value), updated_at = VALUES(updated_at), updated_by = VALUES(updated_by)');
+    case 'content_get': {
+        need('content');
+        $rows = []; foreach (q('SELECT `key`, value FROM content')->fetchAll() as $r) $rows[$r['key']] = json_decode($r['value'], true);
+        $drafts = []; foreach (q('SELECT `key`, value FROM content_drafts')->fetchAll() as $r) $drafts[$r['key']] = json_decode($r['value'], true);
+        out(['content' => $rows, 'drafts' => $drafts]);
+    }
+    case 'content_save':   // publish: the given edits plus any saved drafts go live
+    case 'publish': {
+        $u = need('content');
+        $vals = validate_items($in['items'] ?? []);
+        $drafts = []; foreach (q('SELECT `key`, value FROM content_drafts')->fetchAll() as $r) $drafts[$r['key']] = json_decode($r['value'], true);
+        $all = array_merge($drafts, $vals);
+        if (!$all) fail('Nothing to publish.');
         db()->beginTransaction();
-        foreach ($items as $it) {
-            $key = (string)($it['key'] ?? '');
-            if (!isset($fields[$key])) { db()->rollBack(); fail("Unknown field: $key"); }
-            if (!valid_value($fields[$key], $it['value'] ?? null)) { db()->rollBack(); fail("The value for \"$key\" is not valid or too long."); }
-            if ($fields[$key] === 'image' && $it['value']['url'] !== '' && !preg_match('#^(https?://|/)#', $it['value']['url'])) { db()->rollBack(); fail('Invalid photo address.'); }
-            $stmt->execute([$key, json_encode($it['value'], JSON_UNESCAPED_UNICODE), now(), $u['email']]);
-        }
+        upsert_content($all, 'content', $u['email']);
+        q('DELETE FROM content_drafts');
         db()->commit();
+        out(['ok' => true, 'published' => count($all)]);
+    }
+    case 'draft_save': {
+        $u = need('content');
+        $vals = validate_items($in['items'] ?? []);
+        if (!$vals) fail('Nothing to save.');
+        upsert_content($vals, 'content_drafts', $u['email']);
+        out(['ok' => true, 'drafts' => (int)q('SELECT COUNT(*) FROM content_drafts')->fetchColumn()]);
+    }
+    case 'draft_discard': {
+        need('content');
+        $keys = $in['keys'] ?? null;
+        if (is_array($keys)) foreach ($keys as $k) q('DELETE FROM content_drafts WHERE `key` = ?', [(string)$k]); else q('DELETE FROM content_drafts');
         out(['ok' => true]);
     }
-    case 'content_reset': { need('content'); $key = (string)($in['key'] ?? ''); if (!isset(schema_fields()[$key])) fail('Unknown field.'); q('DELETE FROM content WHERE `key` = ?', [$key]); out(['ok' => true]); }
+    case 'content_reset': {
+        need('content'); $key = (string)($in['key'] ?? '');
+        if (!isset(schema_fields()[$key])) fail('Unknown field.');
+        q('DELETE FROM content WHERE `key` = ?', [$key]); q('DELETE FROM content_drafts WHERE `key` = ?', [$key]);
+        out(['ok' => true]);
+    }
 
     case 'upload': {
-        need('content');
+        $u = need('media');
         $f = $_FILES['file'] ?? null;
         if (!$f || $f['error'] !== UPLOAD_ERR_OK) fail($f && in_array($f['error'], [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true) ? 'That photo is too large for the hosting upload limit.' : 'Upload failed.');
         if ($f['size'] > 10 * 1024 * 1024) fail('Photos must be under 10 MB.');
-        $types = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp', 'image/gif' => 'gif'];
-        $mime = (new finfo(FILEINFO_MIME_TYPE))->file($f['tmp_name']);
-        if (!isset($types[$mime]) || @getimagesize($f['tmp_name']) === false) fail('Upload a JPG, PNG, WebP or GIF photo.');
-        $dir = ROOT_DIR . '/uploads/' . gmdate('Y/m');
-        if (!is_dir($dir) && !mkdir($dir, 0755, true)) fail('The uploads folder is not writable.');
-        $name = bin2hex(random_bytes(10)) . '.' . $types[$mime];
-        if (!move_uploaded_file($f['tmp_name'], "$dir/$name")) fail('Could not save the photo.');
-        @chmod("$dir/$name", 0644);
-        out(['url' => u('uploads/' . gmdate('Y/m') . '/' . $name)]);
+        $m = store_image($f['tmp_name'], (string)$f['name'], $u['email']);
+        out(['url' => $m['url'], 'media' => $m]);
+    }
+
+    /* ------------------------------------------------------------ media library */
+    case 'media_list': { need('media'); out(['media' => q('SELECT * FROM media ORDER BY created_at DESC, id DESC LIMIT 2000')->fetchAll()]); }
+    case 'media_update': {
+        need('media'); $id = (int)($in['id'] ?? 0);
+        $alt = mb_substr(trim((string)($in['alt'] ?? '')), 0, 300); $name = mb_substr(trim((string)($in['name'] ?? '')), 0, 200);
+        q('UPDATE media SET alt = ?' . ($name !== '' ? ', name = ?' : '') . ' WHERE id = ?', $name !== '' ? [$alt, $name, $id] : [$alt, $id]);
+        out(['media' => q('SELECT * FROM media WHERE id = ?', [$id])->fetch()]);
+    }
+    case 'media_usage': { need('media'); $m = q('SELECT * FROM media WHERE id = ?', [(int)($in['id'] ?? 0)])->fetch() ?: fail('Photo not found.', 404); out(['used' => media_usage($m)]); }
+    case 'media_delete': {
+        need('media');
+        $m = q('SELECT * FROM media WHERE id = ?', [(int)($in['id'] ?? 0)])->fetch() ?: fail('Photo not found.', 404);
+        $used = media_usage($m);
+        if ($used && empty($in['force'])) out(['used' => $used, 'error' => 'This photo is in use.'], 409);
+        $path = ROOT_DIR . '/' . $m['file'];
+        if (str_starts_with($m['file'], 'uploads/') && !str_contains($m['file'], '..') && is_file($path)) @unlink($path);
+        q('DELETE FROM media WHERE id = ?', [$m['id']]);
+        out(['ok' => true]);
+    }
+    case 'media_import': {
+        $u = need('media');
+        $url = trim((string)($in['url'] ?? ''));
+        $host = strtolower((string)parse_url($url, PHP_URL_HOST));
+        if (!preg_match('#^https://#i', $url) || !in_array($host, IMPORT_HOSTS, true)) fail('Paste the image address from Unsplash, Pexels, Pixabay or Wikimedia Commons (it starts with https://images.unsplash.com, https://images.pexels.com, https://cdn.pixabay.com or https://upload.wikimedia.org).');
+        if ($host === 'images.unsplash.com' && !str_contains($url, 'w=')) $url .= (str_contains($url, '?') ? '&' : '?') . 'w=1800&q=75&fm=jpg';
+        require_once APP_DIR . '/migrate.php';
+        $bytes = http_get($url, 10 * 1024 * 1024);
+        if ($bytes === null) fail("The photo couldn't be downloaded. Check the link and try again.");
+        $tmp = tempnam(sys_get_temp_dir(), 'flx'); file_put_contents($tmp, $bytes);
+        $m = store_image($tmp, basename((string)parse_url($url, PHP_URL_PATH)) ?: 'photo.jpg', $u['email'], $url, false);
+        if (!empty($in['alt'])) { q('UPDATE media SET alt = ? WHERE id = ?', [mb_substr((string)$in['alt'], 0, 300), $m['id']]); $m['alt'] = (string)$in['alt']; }
+        out(['media' => $m, 'url' => $m['url']]);
+    }
+    case 'media_fetch_stock': { need('media'); require_once APP_DIR . '/migrate.php'; fetch_stock_photos(db()); out(['ok' => true]); }
+
+    /* ------------------------------------------------------------ projects */
+    case 'projects_list': { need('projects'); out(['projects' => q('SELECT id, slug, title, sector, location, status, year, published, sort, updated_at, cover_url FROM projects ORDER BY sort, updated_at DESC')->fetchAll()]); }
+    case 'project_get': { need('projects'); $p = q('SELECT * FROM projects WHERE id = ?', [(int)($in['id'] ?? 0)])->fetch(); $p ? out(['project' => project_row($p)]) : fail('Project not found.', 404); }
+    case 'project_save': {
+        need('projects');
+        $id = (int)($in['id'] ?? 0);
+        $title = trim((string)($in['title'] ?? ''));
+        $slug = strtolower(trim((string)($in['slug'] ?? '')));
+        if ($title === '' || mb_strlen($title) > 200) fail('Add a project name (up to 200 characters).');
+        if (!preg_match('/^[a-z0-9]+(-[a-z0-9]+)*$/', $slug) || strlen($slug) > 120) fail('The web address can only use lowercase letters, numbers and dashes.');
+        if (q('SELECT id FROM projects WHERE slug = ? AND id <> ?', [$slug, $id])->fetchColumn()) fail('Another project already uses that web address.');
+        $txt = fn($k, $max) => ($v = mb_substr(trim((string)($in[$k] ?? '')), 0, $max)) === '' ? null : $v;
+        $sector = (string)($in['sector'] ?? ''); if (!in_array($sector, ['water', 'energy', 'data-centres', 'logistics'], true)) $sector = null;
+        $body = (string)($in['body'] ?? ''); if (strlen($body) > 2_000_000) fail('The description is too long.');
+        $cover = trim((string)($in['cover_url'] ?? '')); if ($cover !== '' && !preg_match('#^(https?://|/|stock:[a-z0-9-]+$)#', $cover)) fail('Invalid cover photo.');
+        $gallery = [];
+        foreach ((array)($in['gallery'] ?? []) as $g) {
+            if (!is_array($g) || !preg_match('#^(https?://|/|stock:[a-z0-9-]+$)#', (string)($g['url'] ?? ''))) continue;
+            $gallery[] = ['url' => mb_substr((string)$g['url'], 0, 500), 'alt' => mb_substr((string)($g['alt'] ?? ''), 0, 300)];
+            if (count($gallery) >= 40) break;
+        }
+        $cur = $id ? q('SELECT * FROM projects WHERE id = ?', [$id])->fetch() : null;
+        if ($id && !$cur) fail('Project not found.', 404);
+        $published = array_key_exists('published', $in) && $in['published'] !== null ? (bool)$in['published'] : (bool)($cur['published'] ?? false);
+        $vals = [$slug, $title, $sector, $txt('location', 160), $txt('client', 160), $txt('status', 40), $txt('year', 20), $txt('value', 80), $txt('summary', 600), $body, $cover ?: null, json_encode($gallery, JSON_UNESCAPED_UNICODE), $published ? 1 : 0, now()];
+        if ($id) q('UPDATE projects SET slug=?, title=?, sector=?, location=?, client=?, status=?, year=?, value=?, summary=?, body=?, cover_url=?, gallery=?, published=?, updated_at=? WHERE id=?', [...$vals, $id]);
+        else {
+            $sort = (int)q('SELECT COALESCE(MAX(sort), 0) + 1 FROM projects')->fetchColumn();
+            q('INSERT INTO projects (slug, title, sector, location, client, status, year, value, summary, body, cover_url, gallery, published, updated_at, sort, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', [...$vals, $sort, now()]);
+            $id = (int)db()->lastInsertId();
+        }
+        out(['project' => project_row(q('SELECT * FROM projects WHERE id = ?', [$id])->fetch())]);
+    }
+    case 'project_delete': { need('projects'); q('DELETE FROM projects WHERE id = ?', [(int)($in['id'] ?? 0)]); out(['ok' => true]); }
+    case 'projects_sort': { need('projects'); foreach (array_values((array)($in['ids'] ?? [])) as $i => $pid) q('UPDATE projects SET sort = ? WHERE id = ?', [$i + 1, (int)$pid]); out(['ok' => true]); }
+
+    /* ------------------------------------------------------------ dashboard + analytics */
+    case 'dashboard': {
+        $u = need('dashboard');
+        $since30 = gmdate('Y-m-d', time() - 29 * 86400); $prev30 = gmdate('Y-m-d', time() - 59 * 86400);
+        $agg = fn($from, $to) => q('SELECT COUNT(*) AS views, COUNT(DISTINCT day, visitor) AS visitors FROM visits WHERE day BETWEEN ? AND ?', [$from, $to])->fetch();
+        $now = $agg($since30, gmdate('Y-m-d')); $before = $agg($prev30, gmdate('Y-m-d', time() - 30 * 86400));
+        $out = ['visits' => ['views' => (int)$now['views'], 'visitors' => (int)$now['visitors'], 'prev_views' => (int)$before['views'], 'prev_visitors' => (int)$before['visitors'],
+            'series' => day_series('SELECT day AS d, COUNT(*) AS views, COUNT(DISTINCT visitor) AS visitors FROM visits WHERE day >= ? GROUP BY day', [$since30], 30)],
+            'status' => ['maintenance' => setting('maintenance', false) === true, 'noindex' => search_hidden(), 'https' => is_https(), 'articles' => articles_on(), 'projects' => projects_on(),
+                'domain' => (string)parse_url(site_url(), PHP_URL_HOST), 'drafts' => (int)q('SELECT COUNT(*) FROM content_drafts')->fetchColumn()],
+            'counts' => ['articles' => (int)q('SELECT COUNT(*) FROM articles WHERE published = 1')->fetchColumn(), 'projects' => (int)q('SELECT COUNT(*) FROM projects WHERE published = 1')->fetchColumn(),
+                'media' => (int)q('SELECT COUNT(*) FROM media')->fetchColumn(), 'last_edit' => q('SELECT MAX(updated_at) FROM content')->fetchColumn()]];
+        if (in_array($u['role'], CAN['enquiries'], true)) {
+            $out['enquiries'] = ['new' => (int)q("SELECT COUNT(*) FROM inquiries WHERE status = 'new'")->fetchColumn(), 'total' => (int)q('SELECT COUNT(*) FROM inquiries')->fetchColumn(),
+                'last30' => (int)q('SELECT COUNT(*) FROM inquiries WHERE created_at >= ?', [$since30 . ' 00:00:00'])->fetchColumn(),
+                'recent' => q('SELECT id, created_at, name, organization, email, interest, status FROM inquiries ORDER BY created_at DESC LIMIT 6')->fetchAll(),
+                'monthly' => q("SELECT DATE_FORMAT(created_at, '%Y-%m') AS m, COUNT(*) AS n FROM inquiries WHERE created_at >= ? GROUP BY m ORDER BY m", [gmdate('Y-m-01', strtotime('-11 months'))])->fetchAll()];
+        }
+        out($out);
+    }
+    case 'analytics': {
+        need('analytics');
+        $days = max(7, min(365, (int)($in['days'] ?? 30)));
+        $from = gmdate('Y-m-d', time() - ($days - 1) * 86400);
+        $tot = q('SELECT COUNT(*) AS views, COUNT(DISTINCT day, visitor) AS visitors, COUNT(DISTINCT visitor) AS unique_codes FROM visits WHERE day >= ?', [$from])->fetch();
+        $byPage = q('SELECT page, MIN(path) AS path, COUNT(*) AS views, COUNT(DISTINCT day, visitor) AS visitors FROM visits WHERE day >= ? GROUP BY page ORDER BY views DESC LIMIT 15', [$from])->fetchAll();
+        $group = fn($col) => q("SELECT COALESCE($col, '') AS k, COUNT(*) AS views, COUNT(DISTINCT day, visitor) AS visitors FROM visits WHERE day >= ? GROUP BY k ORDER BY visitors DESC LIMIT 12", [$from])->fetchAll();
+        $sources = q("SELECT source AS k, COUNT(DISTINCT day, visitor) AS visitors FROM visits WHERE day >= ? AND source <> 'internal' GROUP BY source ORDER BY visitors DESC", [$from])->fetchAll();
+        $refs = q("SELECT referrer AS k, COUNT(DISTINCT day, visitor) AS visitors FROM visits WHERE day >= ? AND referrer IS NOT NULL GROUP BY referrer ORDER BY visitors DESC LIMIT 10", [$from])->fetchAll();
+        $monthly = q("SELECT DATE_FORMAT(day, '%Y-%m') AS m, COUNT(*) AS views, COUNT(DISTINCT day, visitor) AS visitors FROM visits WHERE day >= ? GROUP BY m ORDER BY m", [gmdate('Y-m-01', strtotime('-11 months'))])->fetchAll();
+        $enq = []; foreach (q("SELECT DATE_FORMAT(created_at, '%Y-%m') AS m, COUNT(*) AS n FROM inquiries WHERE created_at >= ? GROUP BY m", [gmdate('Y-m-01', strtotime('-11 months'))])->fetchAll() as $r) $enq[$r['m']] = (int)$r['n'];
+        foreach ($monthly as &$mo) $mo['enquiries'] = $enq[$mo['m']] ?? 0; unset($mo);
+        out(['days' => $days, 'views' => (int)$tot['views'], 'visitors' => (int)$tot['visitors'],
+            'series' => day_series('SELECT day AS d, COUNT(*) AS views, COUNT(DISTINCT visitor) AS visitors FROM visits WHERE day >= ? GROUP BY day', [$from], $days),
+            'pages' => $byPage, 'sources' => $sources, 'referrers' => $refs, 'devices' => $group('device'), 'countries' => $group('country'), 'monthly' => $monthly,
+            'first_day' => q('SELECT MIN(day) FROM visits')->fetchColumn()]);
     }
 
     /* ------------------------------------------------------------ articles */
@@ -278,30 +515,66 @@ switch ($action) {
     case 'inq_list': {
         need('enquiries');
         $st = (string)($in['status'] ?? 'new');
-        $rows = $st === 'all' ? q('SELECT id, created_at, name, organization, email, org_type, interest, message, status, notes FROM inquiries ORDER BY created_at DESC LIMIT 1000')->fetchAll()
-            : q('SELECT id, created_at, name, organization, email, org_type, interest, message, status, notes FROM inquiries WHERE status = ? ORDER BY created_at DESC LIMIT 1000', [$st])->fetchAll();
-        out(['inquiries' => $rows, 'new_count' => (int)q("SELECT COUNT(*) FROM inquiries WHERE status = 'new'")->fetchColumn()]);
+        $rows = $st === 'all' ? q('SELECT id, created_at, name, organization, email, phone, org_type, interest, message, status, notes FROM inquiries ORDER BY created_at DESC LIMIT 2000')->fetchAll()
+            : q('SELECT id, created_at, name, organization, email, phone, org_type, interest, message, status, notes FROM inquiries WHERE status = ? ORDER BY created_at DESC LIMIT 2000', [$st])->fetchAll();
+        $counts = []; foreach (q('SELECT status, COUNT(*) AS n FROM inquiries GROUP BY status')->fetchAll() as $r) $counts[$r['status']] = (int)$r['n'];
+        out(['inquiries' => $rows, 'new_count' => $counts['new'] ?? 0, 'counts' => $counts]);
     }
     case 'inq_update': {
         need('enquiries'); $id = (int)($in['id'] ?? 0);
-        if (isset($in['status'])) { if (!in_array($in['status'], ['new', 'read', 'archived'], true)) fail('Invalid status.'); q('UPDATE inquiries SET status = ? WHERE id = ?', [$in['status'], $id]); }
+        if (isset($in['status'])) { if (!in_array($in['status'], ['new', 'read', 'responded', 'archived'], true)) fail('Invalid status.'); q('UPDATE inquiries SET status = ? WHERE id = ?', [$in['status'], $id]); }
         if (array_key_exists('notes', $in)) q('UPDATE inquiries SET notes = ? WHERE id = ?', [mb_substr((string)$in['notes'], 0, 5000) ?: null, $id]);
         out(['ok' => true]);
     }
     case 'inq_delete': { need('enquiries'); q('DELETE FROM inquiries WHERE id = ?', [(int)($in['id'] ?? 0)]); out(['ok' => true]); }
 
     /* ------------------------------------------------------------ settings */
-    case 'settings_get': { need('settings'); out(['articles_enabled' => setting('articles_enabled', false) === true, 'notify_emails' => (string)setting('notify_emails', '')]); }
+    case 'settings_get': {
+        need('settings');
+        out(['articles_enabled' => articles_on(), 'projects_enabled' => projects_on(), 'notify_emails' => (string)setting('notify_emails', ''),
+            'maintenance' => setting('maintenance', false) === true, 'maintenance_message' => (string)c('settings.maintenance_message'), 'noindex' => search_hidden(),
+            'site_url' => site_url(), 'domain' => (string)parse_url(site_url(), PHP_URL_HOST), 'https' => is_https(), 'php' => PHP_VERSION]);
+    }
+    case 'ssl_check': { need('settings'); if (!empty($in['refresh'])) set_setting('ssl_cache', null, 'system'); out(['ssl' => ssl_info(), 'https' => is_https()]); }
     case 'settings_save': {
         $u = need('settings');
-        $up = db()->prepare('INSERT INTO content (`key`, value, updated_at, updated_by) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE value = VALUES(value), updated_at = VALUES(updated_at), updated_by = VALUES(updated_by)');
-        if (array_key_exists('articles_enabled', $in)) $up->execute(['settings.articles_enabled', json_encode((bool)$in['articles_enabled']), now(), $u['email']]);
+        foreach (['articles_enabled', 'projects_enabled', 'maintenance', 'noindex'] as $k) if (array_key_exists($k, $in)) set_setting($k, (bool)$in[$k], $u['email']);
+        if (array_key_exists('maintenance_message', $in)) set_setting('maintenance_message', mb_substr(trim((string)$in['maintenance_message']), 0, 300), $u['email']);
         if (array_key_exists('notify_emails', $in)) {
             $list = array_filter(array_map('trim', explode(',', (string)$in['notify_emails'])));
             foreach ($list as $e) if (!filter_var($e, FILTER_VALIDATE_EMAIL)) fail("\"$e\" is not a valid email.");
-            $up->execute(['settings.notify_emails', json_encode(implode(', ', $list)), now(), $u['email']]);
+            set_setting('notify_emails', implode(', ', $list), $u['email']);
         }
         out(['ok' => true]);
+    }
+    case 'test_email': {
+        $u = need('settings');
+        $to = array_filter(array_map('trim', explode(',', (string)setting('notify_emails', $GLOBALS['CONFIG']['notify_email'] ?? ''))), fn($e) => filter_var($e, FILTER_VALIDATE_EMAIL));
+        if (!$to) fail('Add a notification email first.');
+        $ok = 0; foreach ($to as $addr) $ok += send_mail($addr, 'Test email from the Fluxiovate website', "This is a test from the website admin panel, sent by {$u['name']}.\n\nIf you received it, enquiry alerts will reach this address.\n") ? 1 : 0;
+        out(['ok' => $ok > 0, 'sent_to' => array_values($to)]);
+    }
+
+    /* ------------------------------------------------------------ my account */
+    case 'account_update': {
+        $u = me() ?? fail('Please sign in again.', 401);
+        $name = trim((string)($in['name'] ?? '')); $email = strtolower(trim((string)($in['email'] ?? '')));
+        if ($name === '' || mb_strlen($name) > 120) fail('Enter your name.');
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) fail('Enter a valid email.');
+        if ($email !== $u['email']) {
+            $row = q('SELECT password_hash FROM users WHERE id = ?', [$u['id']])->fetch();
+            if (!password_verify((string)($in['password'] ?? ''), (string)$row['password_hash'])) fail('Enter your current password to change your email.');
+            if (q('SELECT id FROM users WHERE email = ? AND id <> ?', [$email, $u['id']])->fetchColumn()) fail('That email already has an account.');
+        }
+        q('UPDATE users SET name = ?, email = ? WHERE id = ?', [$name, $email, $u['id']]);
+        out(['user' => public_user(q('SELECT id, email, name, role, active, totp_enabled FROM users WHERE id = ?', [$u['id']])->fetch())]);
+    }
+    case 'login_activity': {
+        $u = me() ?? fail('Please sign in again.', 401);
+        $all = $u['role'] === 'owner' && !empty($in['all']);
+        $rows = $all ? q('SELECT created_at, email, ip, user_agent, success, kind FROM login_attempts ORDER BY created_at DESC LIMIT 150')->fetchAll()
+            : q('SELECT created_at, email, ip, user_agent, success, kind FROM login_attempts WHERE email = ? ORDER BY created_at DESC LIMIT 60', [$u['email']])->fetchAll();
+        out(['activity' => $rows, 'all' => $all]);
     }
 
     /* ------------------------------------------------------------ users (owner only) */

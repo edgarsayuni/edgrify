@@ -39,17 +39,18 @@ if ((int)$recent->fetchColumn() >= 5) done(false, 'Too many enquiries from your 
 
 $row = [
     'name' => $name, 'organization' => $f('organization', 200) ?: null, 'email' => $email,
+    'phone' => preg_replace('/[^0-9+()\-. x]/i', '', $f('phone', 50)) ?: null,
     'org_type' => $f('org_type', 100) ?: null, 'interest' => $f('interest', 100) ?: null,
     'message' => $f('message', 5000) ?: null,
 ];
-$pdo->prepare('INSERT INTO inquiries (created_at, name, organization, email, org_type, interest, message, status, ip) VALUES (?,?,?,?,?,?,?,?,?)')
-    ->execute([now(), $row['name'], $row['organization'], $row['email'], $row['org_type'], $row['interest'], $row['message'], 'new', client_ip()]);
+$pdo->prepare('INSERT INTO inquiries (created_at, name, organization, email, phone, org_type, interest, message, status, ip) VALUES (?,?,?,?,?,?,?,?,?,?)')
+    ->execute([now(), $row['name'], $row['organization'], $row['email'], $row['phone'], $row['org_type'], $row['interest'], $row['message'], 'new', client_ip()]);
 
 // Email notification (uses the hosting's built-in mail).
 $to = array_filter(array_map('trim', explode(',', (string)setting('notify_emails', $CONFIG['notify_email'] ?? ''))), fn($e) => filter_var($e, FILTER_VALIDATE_EMAIL));
 if ($to) {
     $body = "New enquiry from the Fluxiovate website\n\n"
-        . "Name: {$row['name']}\nEmail: {$row['email']}\nOrganization: " . ($row['organization'] ?? '-')
+        . "Name: {$row['name']}\nEmail: {$row['email']}\nPhone: " . ($row['phone'] ?? '-') . "\nOrganization: " . ($row['organization'] ?? '-')
         . "\nOrganization type: " . ($row['org_type'] ?? '-') . "\nArea of interest: " . ($row['interest'] ?? '-')
         . "\n\nProject details:\n" . ($row['message'] ?? '-') . "\n\nView all enquiries: " . site_url('admin/') . "\n";
     foreach ($to as $addr) send_mail($addr, 'New website enquiry: ' . $row['name'], $body, $row['email']);

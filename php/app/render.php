@@ -45,7 +45,7 @@ function safe_url(string $url): string
 function r_image(string $key, string $cls = ''): string
 {
     $v = c($key);
-    $url = is_array($v) ? safe_url((string)($v['url'] ?? '')) : '';
+    $url = is_array($v) ? img_url((string)($v['url'] ?? '')) : '';
     if ($url === '') return '';
     return '<figure class="photo ' . h($cls) . '"><img src="' . h($url) . '" alt="' . h((string)($v['alt'] ?? '')) . '" loading="lazy" decoding="async"></figure>';
 }
@@ -81,6 +81,31 @@ function r_social(): string
         $out .= '<a href="' . h($s['url']) . '" target="_blank" rel="noopener" aria-label="' . h($label) . '"><svg viewBox="0 0 24 24" aria-hidden="true">' . social_icons()[$s['platform']] . '</svg></a>';
     }
     return $out;
+}
+/** Contact details from Business information, shown on the Contact page. */
+function tel_href(string $n): string { return 'tel:' . preg_replace('/[^0-9+]/', '', $n); }
+function r_phone(string $key, string $label = ''): string
+{
+    $n = trim((string)c($key));
+    if ($n === '') return '';
+    return '<p class="phone">' . ($label ? h($label) . ' ' : '') . '<a href="' . h(tel_href($n)) . '">' . h($n) . '</a></p>';
+}
+function r_whatsapp(): string
+{
+    $n = preg_replace('/[^0-9]/', '', (string)c('biz.whatsapp'));
+    if ($n === '') return '';
+    return '<p class="phone">WhatsApp <a href="https://wa.me/' . h($n) . '" target="_blank" rel="noopener">' . h((string)c('biz.whatsapp')) . '</a></p>';
+}
+function r_hours(): string
+{
+    $v = trim((string)c('biz.hours'));
+    return $v === '' ? '' : '<div class="contact-card"><h3>Business hours</h3><p>' . nl2br(h($v)) . '</p></div>';
+}
+function r_map(): string
+{
+    $q = trim((string)c('biz.map'));
+    if ($q === '') return '';
+    return '<section class="section map-band"><div class="wrap"><iframe class="map" title="Map: ' . h($q) . '" loading="lazy" referrerpolicy="no-referrer-when-downgrade" src="https://www.google.com/maps?q=' . h(rawurlencode($q)) . '&amp;output=embed"></iframe></div></section>';
 }
 function fmt_date(?string $d): string { return $d ? gmdate('F j, Y', strtotime($d . ' UTC')) : ''; }
 
