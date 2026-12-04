@@ -40,13 +40,25 @@ function now(): string { return gmdate('Y-m-d H:i:s'); }
 function site_url(string $path = ''): string
 {
     global $CONFIG;
-    return rtrim($CONFIG['site_url'], '/') . '/' . ltrim($path, '/');
+    $scheme = parse_url($CONFIG['site_url'], PHP_URL_SCHEME) ?: 'https';
+    $host = parse_url($CONFIG['site_url'], PHP_URL_HOST) ?: ($_SERVER['HTTP_HOST'] ?? 'localhost');
+    $port = parse_url($CONFIG['site_url'], PHP_URL_PORT);
+    return $scheme . '://' . $host . ($port ? ':' . $port : '') . base_path() . ltrim($path, '/');
 }
 function base_path(): string
 {
+    // Work out the site's folder from where it is installed, so links never depend on a typed address.
+    static $b = null;
+    if ($b !== null) return $b;
+    $doc = realpath((string)($_SERVER['DOCUMENT_ROOT'] ?? ''));
+    $root = realpath(ROOT_DIR);
+    if ($doc && $root && str_starts_with($root, $doc)) {
+        $rel = str_replace('\\', '/', substr($root, strlen($doc)));
+        return $b = rtrim($rel, '/') . '/';
+    }
     global $CONFIG;
     $p = parse_url($CONFIG['site_url'], PHP_URL_PATH) ?: '/';
-    return rtrim($p, '/') . '/';
+    return $b = rtrim($p, '/') . '/';
 }
 function u(string $path = ''): string { return base_path() . ltrim($path, '/'); }
 function h(?string $s): string { return htmlspecialchars((string)$s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); }
