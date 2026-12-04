@@ -98,6 +98,11 @@ function valid_value(string $type, $v): bool
             }
             return true;
         case 'image': return is_array($v) && $str($v['url'] ?? null, 500) && $str($v['alt'] ?? '', 300);
+        case 'socials':
+            $allowed = array_keys(json_decode((string)file_get_contents(APP_DIR . '/social.json'), true) ?: []);
+            if (!is_array($v) || count($v) > 20) return false;
+            foreach ($v as $x) if (!is_array($x) || !in_array($x['platform'] ?? '', $allowed, true) || !is_string($x['url'] ?? null) || strlen($x['url']) > 500 || !preg_match('#^https?://[^\s<>"]+$#i', $x['url'])) return false;
+            return true;
     }
     return false;
 }

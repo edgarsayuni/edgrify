@@ -183,7 +183,7 @@
   function fieldEditor(f) {
     const wrap = document.createElement("div"); wrap.className = "field" + (f.key in dirty ? " changed" : "");
     const id = "f_" + f.key.replace(/[^a-z0-9]/gi, "_");
-    wrap.innerHTML = `<div class="fl"><label for="${id}">${esc(f.label)}</label>${f.key in saved ? '<button class="link reset" type="button">Restore original</button>' : ""}</div>`;
+    wrap.innerHTML = `<div class="fl"><label for="${id}">${esc(f.label)}</label>${f.key in saved ? `<button class="link reset" type="button">${f.type === "socials" ? "Remove all" : "Restore original"}</button>` : ""}</div>`;
     const set = (v) => markDirty(f, v, wrap);
     const v = clone(current(f));
     const body = document.createElement("div");
@@ -193,9 +193,10 @@
     else if (f.type === "pairs") pairsEditor(body, v, set, id);
     else if (f.type === "services") servicesEditor(body, v, set);
     else if (f.type === "image") imageEditor(body, v || { url: "", alt: "" }, set);
+    else if (f.type === "socials") socialsEditor(body, v || [], set, id);
     wrap.appendChild(body);
     $(".reset", wrap)?.addEventListener("click", async () => {
-      if (!confirm("Restore the original text for this field?")) return;
+      if (!confirm(f.type === "socials" ? "Remove all social media links?" : "Restore the original text for this field?")) return;
       try { await api("content_reset", { key: f.key }); delete saved[f.key]; delete dirty[f.key]; toast("Restored"); showPage(curPage); $("#savebar").hidden = !Object.keys(dirty).length; }
       catch (e) { toast(e.message, true); }
     });
@@ -251,6 +252,26 @@
     };
     draw();
   }
+  function socialsEditor(box, items, set, id) {
+    const platforms = schema.social_platforms || [];
+    const draw = () => {
+      box.innerHTML = items.length ? "" : '<p class="help">No social media links yet. Nothing shows on the website until you add one.</p>';
+      items.forEach((s, i) => {
+        const it = document.createElement("div"); it.className = "rep-item social-row";
+        it.appendChild(tools(() => move(items, i, -1) && (set(clone(items)), draw()), () => move(items, i, 1) && (set(clone(items)), draw()), () => { items.splice(i, 1); set(clone(items)); draw(); }));
+        it.insertAdjacentHTML("beforeend", `<div class="social-fields"><div><label>Platform</label><select>${platforms.map((p) => `<option${p === s.platform ? " selected" : ""}>${esc(p)}</option>`).join("")}</select></div>
+          <div><label>Link</label><input type="url" placeholder="https://www.linkedin.com/company/…" value="${esc(s.url)}"></div></div><p class="help warn" hidden>Links must start with https://</p>`);
+        const warn = $(".warn", it);
+        $("select", it).onchange = (e) => { s.platform = e.target.value; set(clone(items)); };
+        $("input", it).oninput = (e) => { s.url = e.target.value.trim(); warn.hidden = !s.url || /^https?:\/\//i.test(s.url); set(clone(items)); };
+        box.appendChild(it);
+      });
+      const add = document.createElement("button"); add.type = "button"; add.className = "add"; add.id = id; add.textContent = "+ Add a social media link";
+      add.onclick = () => { const used = items.map((x) => x.platform); items.push({ platform: platforms.find((p) => !used.includes(p)) || platforms[0], url: "" }); set(clone(items)); draw(); $$("input", box).pop()?.focus(); };
+      box.appendChild(add);
+    };
+    draw();
+  }
   function imageEditor(box, v, set) {
     const draw = () => {
       box.innerHTML = `<div class="img-slot"><div class="preview${v.url ? " has" : ""}" style="${v.url ? `background-image:url('${esc(v.url)}')` : ""}">No photo yet</div>
@@ -265,6 +286,8 @@
   $("#save").addEventListener("click", async () => {
     const items = Object.entries(dirty).map(([key, value]) => ({ key, value }));
     if (!items.length) return;
+    const bad = items.find((it) => Array.isArray(it.value) && it.value.some((x) => x && "platform" in x && !/^https?:\/\/\S+$/i.test(x.url || "")));
+    if (bad) return toast("Each social media link needs a full address starting with https:// (or remove the empty row).", true);
     $("#save").disabled = true;
     try { await api("content_save", { items }); items.forEach((r) => (saved[r.key] = r.value)); dirty = {}; $("#savebar").hidden = true; showPage(curPage); toast("Saved. Your changes are live on the website."); }
     catch (e) { toast("Couldn't save: " + e.message, true); }

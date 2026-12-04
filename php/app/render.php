@@ -55,15 +55,30 @@ function r_email(string $cls = ''): string
     if (!filter_var($e, FILTER_VALIDATE_EMAIL)) return h($e);
     return '<a' . ($cls ? ' class="' . h($cls) . '"' : '') . ' href="mailto:' . h($e) . '">' . h($e) . '</a>';
 }
-function r_social(): string
+function social_icons(): array
 {
     static $icons = null;
     if ($icons === null) $icons = json_decode((string)file_get_contents(APP_DIR . '/social.json'), true) ?: [];
+    return $icons;
+}
+/** Social links added in the admin panel: [{platform, url}, ...]. Nothing shows until links are added. */
+function social_links(): array
+{
+    $out = [];
+    foreach ((array)c('global.socials') as $s) {
+        $url = safe_url((string)($s['url'] ?? ''));
+        $platform = (string)($s['platform'] ?? '');
+        if ($url !== '' && isset(social_icons()[$platform])) $out[] = ['platform' => $platform, 'url' => $url];
+    }
+    return $out;
+}
+function has_social(): bool { return (bool)social_links(); }
+function r_social(): string
+{
     $out = '';
-    foreach ($icons as $s) {
-        $url = safe_url((string)c($s['key']));
-        if ($url === '') continue;
-        $out .= '<a href="' . h($url) . '" target="_blank" rel="noopener" aria-label="Fluxiovate on ' . h($s['name']) . '"><svg viewBox="0 0 24 24" aria-hidden="true">' . $s['svg'] . '</svg></a>';
+    foreach (social_links() as $s) {
+        $label = $s['platform'] === 'Website' ? 'Fluxiovate website' : 'Fluxiovate on ' . $s['platform'];
+        $out .= '<a href="' . h($s['url']) . '" target="_blank" rel="noopener" aria-label="' . h($label) . '"><svg viewBox="0 0 24 24" aria-hidden="true">' . social_icons()[$s['platform']] . '</svg></a>';
     }
     return $out;
 }

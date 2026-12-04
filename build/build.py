@@ -99,8 +99,10 @@ def bridge_svg():
 
 # ---------------------------------------------------------------- shared chrome
 def social_links():
-    for n, u, p in SOCIAL:
-        reg(f"social.{n.lower()}", f"{n} link (leave empty to hide)", "text", u)
+    prev = dict(CTX)
+    ctx("Site-wide", "Social media")
+    reg("global.socials", "Social media links (shown as icons in the footer and on the Contact page)", "socials", [])
+    CTX.update(prev)
     return "<?= r_social() ?>"
 
 
@@ -426,7 +428,7 @@ def contact():
       <div class="contact-card"><h3>Global Headquarters</h3>{hq_name}{hq_loc}{hqd}{phone_hq}</div>
       <div class="contact-card"><h3>Africa Regional Office</h3>{ke_name}{ke_loc}{ked}{phone_ke}</div>
       <div class="contact-card"><h3>General inquiries</h3><p>{EMAIL()}</p></div>
-      <div class="contact-card"><h3>Follow Fluxiovate</h3><div class="socials">{social_links()}</div></div>
+      <?php if (has_social()): ?><div class="contact-card"><h3>Follow Fluxiovate</h3><div class="socials">{social_links()}</div></div><?php endif; ?>
     </div>
     <form class="enquiry" id="enquiry" method="post" action="enquiry.php">
       {fh}{fp}
@@ -551,11 +553,12 @@ def main():
     pages["404"] = not_found()
     for name, src in pages.items():
         (OUT / f"{name}.php").write_text(fix_links(src))
+    schema_extra = {"social_platforms": [n for n, u, p in SOCIAL]}
     page_order = ["Site-wide", "Home", "About", "Services"] + [SECTORS[s]["name"] for s in SECTOR_ORDER] + ["Contact", "Articles"]
     schema = sorted(SCHEMA, key=lambda f: page_order.index(f["page"]) if f["page"] in page_order else 99)
-    (OUT / "admin" / "schema.json").write_text(json.dumps({"pages": page_order, "fields": schema}, ensure_ascii=False))
+    (OUT / "admin" / "schema.json").write_text(json.dumps({"pages": page_order, "fields": schema, **schema_extra}, ensure_ascii=False))
     (OUT / "app" / "defaults.json").write_text(json.dumps({f["key"]: f["default"] for f in SCHEMA}, ensure_ascii=False))
-    (OUT / "app" / "social.json").write_text(json.dumps([{"name": n, "key": f"social.{n.lower()}", "svg": p} for n, u, p in SOCIAL], ensure_ascii=False))
+    (OUT / "app" / "social.json").write_text(json.dumps({n: p for n, u, p in SOCIAL}, ensure_ascii=False))
     (OUT / "uploads").mkdir(exist_ok=True)
     og_image()
     print("built", len(pages), "pages,", len(SCHEMA), "editable fields")
