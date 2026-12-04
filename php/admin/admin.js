@@ -253,24 +253,27 @@
     draw();
   }
   function socialsEditor(box, items, set, id) {
-    const platforms = schema.social_platforms || [];
-    const draw = () => {
-      box.innerHTML = items.length ? "" : '<p class="help">No social media links yet. Nothing shows on the website until you add one.</p>';
-      items.forEach((s, i) => {
-        const it = document.createElement("div"); it.className = "rep-item social-row";
-        it.appendChild(tools(() => move(items, i, -1) && (set(clone(items)), draw()), () => move(items, i, 1) && (set(clone(items)), draw()), () => { items.splice(i, 1); set(clone(items)); draw(); }));
-        it.insertAdjacentHTML("beforeend", `<div class="social-fields"><div><label>Platform</label><select>${platforms.map((p) => `<option${p === s.platform ? " selected" : ""}>${esc(p)}</option>`).join("")}</select></div>
-          <div><label>Link</label><input type="url" placeholder="https://www.linkedin.com/company/…" value="${esc(s.url)}"></div></div><p class="help warn" hidden>Links must start with https://</p>`);
-        const warn = $(".warn", it);
-        $("select", it).onchange = (e) => { s.platform = e.target.value; set(clone(items)); };
-        $("input", it).oninput = (e) => { s.url = e.target.value.trim(); warn.hidden = !s.url || /^https?:\/\//i.test(s.url); set(clone(items)); };
-        box.appendChild(it);
+    // Every platform is listed with its icon. Only platforms with a link are saved and shown on the website.
+    const platforms = schema.social_platforms || [], icons = schema.social_icons || {};
+    const urls = Object.fromEntries(items.map((x) => [x.platform, x.url]));
+    const save = () => set(platforms.filter((p) => urls[p]).map((p) => ({ platform: p, url: urls[p] })));
+    box.innerHTML = '<p class="help">Add a link to show that icon on the website. Leave a box empty to hide it.</p><div class="social-grid"></div>';
+    const grid = $(".social-grid", box);
+    platforms.forEach((p, i) => {
+      const row = document.createElement("div"); row.className = "social-line";
+      row.innerHTML = `<span class="s-icon" aria-hidden="true"><svg viewBox="0 0 24 24">${icons[p] || ""}</svg></span>
+        <label for="${id}_${i}">${esc(p)}</label><input id="${id}_${i}" type="url" placeholder="https://" value="${esc(urls[p] || "")}">
+        <span class="s-state">${urls[p] ? "Shown" : "Hidden"}</span><p class="help warn" hidden>Links must start with https://</p>`;
+      const inp = $("input", row), state = $(".s-state", row), warn = $(".warn", row);
+      inp.addEventListener("input", () => {
+        const v = inp.value.trim(); urls[p] = v;
+        warn.hidden = !v || /^https?:\/\/\S+$/i.test(v);
+        state.textContent = v ? "Shown" : "Hidden"; row.classList.toggle("on", !!v);
+        save();
       });
-      const add = document.createElement("button"); add.type = "button"; add.className = "add"; add.id = id; add.textContent = "+ Add a social media link";
-      add.onclick = () => { const used = items.map((x) => x.platform); items.push({ platform: platforms.find((p) => !used.includes(p)) || platforms[0], url: "" }); set(clone(items)); draw(); $$("input", box).pop()?.focus(); };
-      box.appendChild(add);
-    };
-    draw();
+      row.classList.toggle("on", !!urls[p]);
+      grid.appendChild(row);
+    });
   }
   function imageEditor(box, v, set) {
     const draw = () => {

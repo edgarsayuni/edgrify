@@ -553,7 +553,7 @@ def main():
     pages["404"] = not_found()
     for name, src in pages.items():
         (OUT / f"{name}.php").write_text(fix_links(src))
-    schema_extra = {"social_platforms": [n for n, u, p in SOCIAL]}
+    schema_extra = {"social_platforms": [n for n, u, p in SOCIAL], "social_icons": {n: p for n, u, p in SOCIAL}}
     page_order = ["Site-wide", "Home", "About", "Services"] + [SECTORS[s]["name"] for s in SECTOR_ORDER] + ["Contact", "Articles"]
     schema = sorted(SCHEMA, key=lambda f: page_order.index(f["page"]) if f["page"] in page_order else 99)
     (OUT / "admin" / "schema.json").write_text(json.dumps({"pages": page_order, "fields": schema, **schema_extra}, ensure_ascii=False))

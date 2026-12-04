@@ -157,3 +157,14 @@ code { background: var(--grey); padding: 2px 6px; border-radius: 4px; }
 .social-fields label { margin-top: 4px; }
 .help.warn { color: var(--danger); }
 @media (max-width: 600px) { .social-fields { grid-template-columns: 1fr; } }
+.social-grid { border: 1px solid var(--rule); border-radius: 10px; overflow: hidden; margin-top: 8px; }
+.social-line { display: grid; grid-template-columns: 40px 110px 1fr 70px; gap: 0 12px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--rule); background: #fff; }
+.social-line:last-child { border-bottom: 0; }
+.social-line label { margin: 0; }
+.social-line .s-icon { width: 34px; height: 34px; border-radius: 50%; border: 1px solid #CBD2DB; display: grid; place-items: center; opacity: .45; }
+.social-line .s-icon svg { width: 16px; height: 16px; fill: var(--ink); }
+.social-line.on .s-icon { opacity: 1; border-color: var(--ink); }
+.social-line .s-state { font: 600 12px var(--head); color: var(--slate); text-align: right; }
+.social-line.on .s-state { color: #3B5A10; }
+.social-line .warn { grid-column: 3 / 5; margin: 4px 0 0; }
+@media (max-width: 640px) { .social-line { grid-template-columns: 40px 1fr; } .social-line input, .social-line .s-state, .social-line .warn { grid-column: 1 / -1; text-align: left; margin-top: 6px; } }
