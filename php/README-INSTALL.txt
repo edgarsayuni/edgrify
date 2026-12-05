@@ -9,4 +9,5 @@ Requirements: PHP 8.1 or newer (8.2+ recommended) with PDO MySQL, fileinfo and m
 4. Visit https://www.yourdomain.com/install.php and fill in the database details, website address and owner account.
 5. Delete install.php from the server.
 6. Sign in at https://www.yourdomain.com/admin/
-7. Once SSL works, uncomment the three "force https" lines at the top of .htaccess.
+7. The .htaccess file sends every visit to https. If the SSL certificate is not ready yet, put a # in front of the three lines under "Send every visitor to the secure https:// address" until it is, then remove the # again.
+8. The first page visit after installing finishes the database setup and downloads the starter photos (this can take up to 30 seconds once).

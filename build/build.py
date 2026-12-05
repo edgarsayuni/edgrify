@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Builds the Fluxiovate website (PHP + MySQL edition) into ../dist.
 
-Editable elements are printed with PHP helpers (t, r_list, r_pairs, ...). Defaults come
-from content.py; anything saved in the admin panel (Supabase `content` table) overrides
-them, both here at build time and live in the browser (assets/site.js).
-Run: python3 build/build.py
+Editable elements are printed with PHP helpers (t, r_list, r_pairs, ...). Their launch
+text comes from content.py and this file; anything published in the admin panel is stored
+in the MySQL `content` table and overrides it on the live website.
+Run: python3 build/build.py   (needs Python 3.9+ and Pillow)
 """
 from pathlib import Path
 import shutil, html, json, os, re, datetime
